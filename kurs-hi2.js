@@ -67,6 +67,45 @@ K.note = (st, o) => { if (st.copy) return [{ h: st.h, copy: 1, items: st.copy.ma
       else Object.assign(it, { ru: x.ru, a: x.full });
       used.add(x.key); items.push(it); }
     return { h: G.nh || (G.k === 'T' ? G.l[0].h : NH[kind || 'tr']), ear: kind === 'ear', items }; }).filter(p => p && p.items.length); };
+/* тетрадь трудной темы добирается до K.noteGoal письменных предложений (без диктанта): сперва банки упражнений этого занятия, потом прошлых
+   занятий темы, потом прошлой темы. Банки берутся только из упражнений, уже пройденных к этой тетради, поэтому незнакомых слов в добавке нет.
+   Трудная тема: из списка K.hard (Hanna 22.12: «сложности с глаголами в хинди и с аффиксами в турецком») или та, где у ученика меньше 70% верных */
+K.noteGoal = 28;
+K.hard = new Set(['t02', 't03', 't4', 't06', 't07', 't08', 't10', 't12', 't15', 't17',   // турецкий: аффиксы
+  'obyk', 'pov', 'mogu', 'prod', 'sov', 'erg', 'sosl', 'dolg', 'lag', 'mod', 'sgl', 'kauz']);   // хинди: глагол
+const noteHard = (st, o) => { if (K.hard.has(st.gid)) return true; const h = ((o || {}).h || {})[st.gid]; return !!h && h.length >= 6 && h.reduce((a, b) => a + b, 0) / h.length < .7; };
+const note0 = K.note;
+function notePool(st) {
+  const ids = K.ROUTE.filter(t => t.les).map(t => t.id); let T = null, l = -1, si = -1;
+  for (const id of ids) { const t = K.themes[id]; if (!t) continue; t.les.forEach((L, li) => { const i = L.s.indexOf(st); if (i >= 0) { T = t; l = li; si = i; } }); if (T) break; }
+  if (!T) return [];
+  const g = [], add = s => { if (s.k === 'drill' && Array.isArray(s.gens)) g.push(...s.gens); };
+  let stop = false; T.les[l].s.forEach((s, i) => { if (i > si && s.k === 'words') stop = true; if (i < si || (i > si && !stop)) add(s); });   // шаги после тетради — только до следующих новых слов
+  for (let j = l - 1; j >= 0; j--) T.les[j].s.forEach(add);
+  const cur = g.splice(0), pi = ids.indexOf(T.id) - 1; if (pi >= 0 && K.themes[ids[pi]]) K.themes[ids[pi]].les.forEach(L => L.s.forEach(add));
+  const banks = list => uniq(list.map(x => x.split('.').slice(0, 2).join('.'))).filter(b => { const [id, n] = b.split('.'), G = BANK[id] && BANK[id][n]; return G && (G.k === 'S' || G.k === 'T'); });
+  return [[banks(cur), ''], [banks(g), 'Повторение прошлой темы']];
+}
+K.note = (st, o) => {
+  const parts = note0(st, o); if (st.copy || !noteHard(st, o)) return parts;
+  const n0 = () => parts.filter(p => !p.ear).reduce((a, p) => a + p.items.length, 0); if (n0() >= K.noteGoal) return parts;
+  const used = new Set(parts.flatMap(p => p.items.map(x => x.key)));
+  for (const [list, title] of notePool(st)) {
+    const S = { h: title ? title + ': переведите письменно' : 'Ещё перевод: переведите письменно', items: [] }, Tp = {};
+    const av = list.map(b => { const [id, n] = b.split('.'), G = BANK[id][n]; return { id, n, G, l: shuf(G.l).filter(x => !used.has('§' + x.key) && (G.k === 'T' || (x.full && bare(x.full).split(' ').length >= 2))) }; });   // в перевод — предложения, не отдельные слова
+    for (let pass = 0; n0() + S.items.length + Object.values(Tp).reduce((a, p) => a + p.items.length, 0) < K.noteGoal && av.some(b => b.l.length); pass++)
+      for (const b of av) { for (let k = 0; k < 3 && b.l.length; k++) {
+        if (n0() + S.items.length + Object.values(Tp).reduce((a, p) => a + p.items.length, 0) >= K.noteGoal) break;
+        const x = b.l.shift(), key = '§' + x.key; if (used.has(key)) continue; used.add(key);
+        if (b.G.k === 'S') S.items.push({ key, sk: [b.id], ru: x.ru, a: x.full });
+        else (Tp[b.id + b.n] = Tp[b.id + b.n] || { h: (title ? title + ': ' : '') + (b.G.nh || x.h), items: [] }).items.push({ key, sk: [b.id], q: x.q, ru: '', a: x.a[0], tr: x.ru });
+      } }
+    if (S.items.length) parts.push(S);
+    Object.values(Tp).filter(p => p.items.length).forEach(p => { const same = parts.find(q => q.h === p.h && !q.ear); if (same) same.items.push(...p.items); else parts.push(p); });   // тот же банк, что уже в тетради: дописываем в его часть
+    if (n0() >= K.noteGoal) break;
+  }
+  return parts;
+};
 K.make = (gens, n, o) => { const b = gens.filter(isB), r = gens.filter(g => !isB(g)); if (!b.length) return make0(r, n, o); if (!r.length) return makeB(b, n, o); const k = Math.max(1, Math.round(n * Math.min(.75, b.length / gens.length))); return shuf([...makeB(b, k, o), ...make0(r, n - k, o)]); };
 const { nrm, soft } = C;
 K.check = (v, q) => {
