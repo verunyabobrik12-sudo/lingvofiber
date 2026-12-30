@@ -199,6 +199,8 @@ async function signIn(email, pass, signup) {
     if (dirty.size) throw new Error('other-account');
     await wipeLocal();
   }
+  // латынь: нетронутую стопку слов, созданную до входа прежней версией, в аккаунт не несём
+  if (FIBER && !owner && !signup && !Object.keys(S.gram).length && Object.values(S.card).every(c => isFresh(c) && /^kla-/.test(c.id))) await wipeLocal();
   await setSess(j); await kvSet('owner', j.user.id);
   Object.keys(S).forEach(k => Object.values(S[k]).forEach(o => dirty.add(k + ':' + o.id)));
   Object.keys(tombs).forEach(k => dirty.add(k));
@@ -3146,7 +3148,7 @@ if (kbVV && matchMedia('(pointer:coarse)').matches) {
   render();
   gcImgs(); setTimeout(migrateImgs, 800);
   if (recTok) recoveryModal();
-  if (sess) sync(); else { kCardFix(); kSeedLa(); kImgLa(); }
+  if (sess) sync(); else if (!FIBER || !CFG.url) { kCardFix(); kSeedLa(); kImgLa(); }   // латынь: слова курса кладём после входа, иначе они задвоят карточки аккаунта
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();
 })();
