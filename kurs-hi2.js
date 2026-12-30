@@ -18,18 +18,29 @@ const parse = {
   R: ([h, s]) => lines(s).map(l => { const [q, r] = two(l, ' => '), o = r.split('|').map(nfc); return { h, q, o, key: q }; }),
   P: ([h, s]) => lines(s).map(l => { const [a, b] = two(l, ' = '); return { h, a, b, key: a }; }),
 };
+/* K.okBad(верное, неверное): годится ли вариант для «найдите ошибку». Ошибкой считается неверная форма того же слова, а не другое слово */
+const wrongs = x => x.g.flatMap((g, i) => g.o.slice(1).filter(w => !K.okBad || K.okBad(g.o[0], w)).map(w => x.fill(i, w)));
+/* видно ли верное в условии: сравниваем без регистра и знаков */
+const flat = s => ' ' + String(s || '').replace(/İ/g, 'i').replace(/I/g, K.L === 'tr' ? 'ı' : 'i').toLowerCase().replace(/[.,!?;:«»"“”()…।–—]/g, ' ').replace(/\s+/g, ' ').trim() + ' ', same = (a, b) => flat(a) === flat(b);
+/* другой верный вариант фразы, который отличается только пропуском, засчитывается и в пропуске */
+const inAlt = (x, i) => { const [p, z] = x.fill(i, '\u0000').split('\u0000'); return x.alt.filter(a => a.length > p.length + z.length && a.startsWith(p) && a.endsWith(z)).map(a => a.slice(p.length, a.length - z.length)).filter(w => w !== x.g[i].o[0] && !w.includes(' ')); };
+/* слова, которые можно вставить почти в любую фразу: в лишние плитки не годятся */
+const FREE = new Set('ben sen biz siz onlar bir çok daha hep çok de da ve ama için bugün yarın şimdi lütfen evet hayır'.split(' '));
 /* виды заданий */
 const MK = {
   gap: x => { const n = x.g.findIndex(g => g.o.length > 1); if (n < 0) return null; const ks = x.g.map((g, i) => g.o.length > 1 ? i : -1).filter(i => i >= 0), i = rnd(ks), g = x.g[i]; return { t: 'pick', h: 'Вставьте подходящее', q: x.fill(i, '…'), ru: x.ru, a: [g.o[0]], o: shuf(uniq(g.o)), say: x.full }; },
-  lem: x => { const ks = x.g.map((g, i) => g.lem ? i : -1).filter(i => i >= 0); if (!ks.length) return null; const i = rnd(ks), g = x.g[i]; return { t: 'type', h: `Поставьте в нужную форму: ${g.lem}`, q: x.fill(i, '…'), ru: x.ru, a: [g.o[0]], say: x.full }; },
+  lem: x => { const ks = x.g.map((g, i) => g.lem && ![g.o[0], ...inAlt(x, i)].some(w => same(g.lem, w)) && !flat(x.fill(i, '…')).includes(flat(g.o[0])) ? i : -1).filter(i => i >= 0); if (!ks.length) return null;   // словарная форма совпала с ответом или он уже стоит в той же фразе: спрашивать нечего
+    const i = rnd(ks), g = x.g[i]; return { t: 'type', h: `${/[а-яё\d]/i.test(g.lem) ? 'Заполните пропуск' : 'Поставьте в нужную форму'}: ${g.lem}`, q: x.fill(i, '…'), ru: x.ru, a: [g.o[0], ...inAlt(x, i)], say: x.full }; },
   tr: x => ({ t: 'type', h: 'Скажите ' + K.by2, ru: x.ru, a: [x.full, ...x.alt] }),
-  ord: x => { const a = bare(x.full); return a.split(' ').length < 3 || a.split(' ').length > 10 ? null : { t: 'order', h: 'Соберите фразу', ru: x.ru, a: [a, ...x.alt.map(bare)], say: x.full }; },
-  ear: x => ({ t: 'listen', h: 'Послушайте и запишите', ru: '', tr: x.ru, a: [x.full] }),
-  spot: x => { const c = x.g.flatMap((g, i) => g.o.slice(1).map(w => x.fill(i, w))), R = x.full.split(' '), l = c.map(s => s.split(' ')).map(t => [t, t.length === R.length ? t.map((w, i) => w !== R[i] ? i : -1).filter(i => i >= 0) : []]).filter(([, d]) => d.length === 1); if (!l.length) return null;
-    const [t, [bad]] = rnd(l); return { t: 'spot', h: 'В одном слове ошибка. Нажмите на него', toks: t, bad, ru: x.ru, a: [x.full], fix: `${bare(t[bad])} → ${bare(R[bad])}` }; },
-  fix: x => { const c = x.g.flatMap((g, i) => g.o.slice(1).map(w => x.fill(i, w))); return c.length ? { t: 'type', h: 'Найдите ошибку и напишите фразу верно', q: rnd(c), ru: x.ru, a: [x.full, ...x.alt], say: x.full } : null; },
+  ord: (x, all) => { const a = bare(x.full), n = a.split(' ').length; if (n < 3 || n > 10 || /[.!?।…]\s/.test(x.full.trim())) return null;   // две фразы сразу не собирают
+    const mine = new Set([x.full, ...x.alt].flatMap(s => flat(s).trim().split(' '))), more = shuf(uniq(all.filter(y => y !== x).flatMap(y => bare(y.full).split(' ')))).filter(w => w.length > 2 && !mine.has(flat(w).trim()) && !FREE.has(flat(w).trim()) && !/['’\d]/.test(w));
+    return { t: 'order', h: 'Соберите фразу', ru: x.ru, a: [a, ...x.alt.map(bare)], say: x.full, x: more.slice(0, 2) }; },
+  ear: x => ({ t: 'listen', h: 'Послушайте и запишите', ru: '', tr: x.ru, a: [x.full], alt: x.alt }),
+  spot: x => { const c = wrongs(x), R = x.full.split(' '), l = c.map(s => s.split(' ')).map(t => [t, t.length === R.length ? t.map((w, i) => w !== R[i] ? i : -1).filter(i => i >= 0) : []]).filter(([, d]) => d.length === 1); if (!l.length) return null;
+    const [t, [bad]] = rnd(l); return { t: 'spot', h: K.L === 'hi' ? 'Одно слово не подходит к переводу. Нажмите на него' : 'В одном слове ошибка. Нажмите на него', toks: t, bad, ru: x.ru, a: [x.full], fix: `${bare(t[bad])} → ${bare(R[bad])}` }; },
+  fix: x => { const c = wrongs(x).filter(w => ![x.full, ...x.alt].some(a => flat(w).includes(flat(a)))); return c.length ? { t: 'type', h: 'Найдите ошибку и напишите фразу верно', q: rnd(c), ru: x.ru, a: [x.full, ...x.alt], say: x.full } : null; },
   mean: (x, all) => { const e = s => s.slice(-1), o = shuf(all.filter(y => y.ru !== x.ru)).sort((p, q) => (e(q.ru) === e(x.ru)) - (e(p.ru) === e(x.ru))).slice(0, 3).map(y => y.ru); return { t: 'pick', h: 'Что это значит?', q: x.full, a: [x.ru], o: shuf([x.ru, ...uniq(o)]), eq: 1, say: x.full }; },
-  T: x => ({ t: 'type', h: x.h, q: x.q, ru: x.ru, a: x.a }),
+  T: x => ({ t: 'type', h: x.h, q: x.q, ru: x.ru, a: x.a, ...(x.why ? { tr: x.why } : {}) }),   // why: пояснение после ответа
   R: x => ({ t: 'pick', h: x.h, q: x.q, a: [x.o[0]], o: shuf(x.o), eq: 1, say: x.o[0] }),
 };
 const isB = g => g.includes('.');
@@ -55,12 +66,14 @@ function makeB(gens, n, o) {
 const make0 = K.make, check0 = K.check;
 /* тетрадь: письменная работа с ключом. note: 'a:tr 6, t 5, a:lem 5, a:ear 4' */
 const NH = { tr: 'Переведите письменно', lem: 'Перепишите, поставив слово в скобках в нужную форму', ear: 'Диктант: слушайте и записывайте' };
+// m — та же фраза для памяти курса: ошибка из тетради возвращается в повторение
+const noteMem = (id, nm, x) => BANK[id][nm].k === 'T' ? { q: x.q, a: x.a, g: `${id}.${nm}.T` } : { a: [x.full], g: `${id}.${nm}.tr` };
 K.note = (st, o) => { if (st.copy) return [{ h: st.h, copy: 1, items: st.copy.map(([q, ru]) => ({ q, ru, a: '' })) }];
   const used = new Set(); return st.note.split(',').map(p => { const [g, n] = p.trim().split(/\s+/);
-    if (g.startsWith('!')) { const l = make0(g.slice(1).split('+'), +n, { ...o, ear: false }); return { h: l.length && l.every(q => q.q) ? l[0].h : NH.tr, items: l.map(q => ({ q: q.q || '', ru: q.ru, a: q.a[0] + (q.end || ''), key: q.ws[0], sk: q.sk })) }; }
-    const [id, nm, kind] = g.includes('.') ? g.split('.') : [st.gid, ...g.split(':')], G = BANK[id][nm], items = [];
+    if (g.startsWith('!')) { const l = make0(g.slice(1).split('+'), +n, { ...o, ear: false }); return { h: l.length && l.every(q => q.q) ? l[0].h : NH.tr, items: l.map(q => ({ q: q.q || '', ru: q.ru, a: q.a[0] + (q.end || ''), key: q.ws[0], sk: q.sk, m: { q: q.q, say: q.say, a: q.a, g: q.g } })) }; }
+    const [id, nm, kind] = g.includes('.') ? g.split('.') : [st.gid, ...g.split(':')], G0 = BANK[id][nm], G = G0.all ? { ...G0, l: G0.all } : G0, items = [];
     if (kind === 'ear' && !o.ear) return null;
-    for (const x of shuf(G.l)) { if (items.length >= +n) break; if (used.has(x.key)) continue; const it = { key: '§' + x.key, sk: [id] };
+    for (const x of shuf(G.l)) { if (items.length >= +n) break; if (used.has(x.key)) continue; const it = { key: '§' + x.key, sk: [id], m: noteMem(id, nm, x) };
       if (G.k === 'T') Object.assign(it, { q: x.q, ru: '', a: x.a[0], tr: x.ru });
       else if (kind === 'lem') { const i = x.g.findIndex(y => y.lem); if (i < 0) continue; Object.assign(it, { q: x.fill(i, `(${x.g[i].lem})`), ru: '', a: x.full, tr: x.ru }); }
       else if (kind === 'ear') Object.assign(it, { say: x.full, a: x.full, tr: x.ru });
@@ -79,7 +92,7 @@ function notePool(st) {
   const ids = K.ROUTE.filter(t => t.les).map(t => t.id); let T = null, l = -1, si = -1;
   for (const id of ids) { const t = K.themes[id]; if (!t) continue; t.les.forEach((L, li) => { const i = L.s.indexOf(st); if (i >= 0) { T = t; l = li; si = i; } }); if (T) break; }
   if (!T) return [];
-  const g = [], add = s => { if (s.k === 'drill' && Array.isArray(s.gens)) g.push(...s.gens); };
+  const g = [], add = s => { if (s.k === 'drill' && Array.isArray(s.gens) && !s.img) g.push(...s.gens); };
   let stop = false; T.les[l].s.forEach((s, i) => { if (i > si && s.k === 'words') stop = true; if (i < si || (i > si && !stop)) add(s); });   // шаги после тетради — только до следующих новых слов
   for (let j = l - 1; j >= 0; j--) T.les[j].s.forEach(add);
   const cur = g.splice(0), pi = ids.indexOf(T.id) - 1; if (pi >= 0 && K.themes[ids[pi]]) K.themes[ids[pi]].les.forEach(L => L.s.forEach(add));
@@ -87,22 +100,22 @@ function notePool(st) {
   return [[banks(cur), ''], [banks(g), 'Повторение прошлой темы']];
 }
 K.note = (st, o) => {
-  const parts = note0(st, o); if (st.copy || !noteHard(st, o)) return parts;
-  const n0 = () => parts.filter(p => !p.ear).reduce((a, p) => a + p.items.length, 0); if (n0() >= K.noteGoal) return parts;
+  const parts = note0(st, o), goal = noteHard(st, o) ? K.noteGoal : K.noteMin || 0; if (st.copy) return parts;
+  const n0 = () => parts.filter(p => !p.ear).reduce((a, p) => a + p.items.length, 0); if (n0() >= goal) return parts;
   const used = new Set(parts.flatMap(p => p.items.map(x => x.key)));
   for (const [list, title] of notePool(st)) {
     const S = { h: title ? title + ': переведите письменно' : 'Ещё перевод: переведите письменно', items: [] }, Tp = {};
     const av = list.map(b => { const [id, n] = b.split('.'), G = BANK[id][n]; return { id, n, G, l: shuf(G.l).filter(x => !used.has('§' + x.key) && (G.k === 'T' || (x.full && bare(x.full).split(' ').length >= 2))) }; });   // в перевод — предложения, не отдельные слова
-    for (let pass = 0; n0() + S.items.length + Object.values(Tp).reduce((a, p) => a + p.items.length, 0) < K.noteGoal && av.some(b => b.l.length); pass++)
+    for (let pass = 0; n0() + S.items.length + Object.values(Tp).reduce((a, p) => a + p.items.length, 0) < goal && av.some(b => b.l.length); pass++)
       for (const b of av) { for (let k = 0; k < 3 && b.l.length; k++) {
-        if (n0() + S.items.length + Object.values(Tp).reduce((a, p) => a + p.items.length, 0) >= K.noteGoal) break;
-        const x = b.l.shift(), key = '§' + x.key; if (used.has(key)) continue; used.add(key);
-        if (b.G.k === 'S') S.items.push({ key, sk: [b.id], ru: x.ru, a: x.full });
-        else (Tp[b.id + b.n] = Tp[b.id + b.n] || { h: (title ? title + ': ' : '') + (b.G.nh || x.h), items: [] }).items.push({ key, sk: [b.id], q: x.q, ru: '', a: x.a[0], tr: x.ru });
+        if (n0() + S.items.length + Object.values(Tp).reduce((a, p) => a + p.items.length, 0) >= goal) break;
+        const x = b.l.shift(), key = '§' + x.key, m = noteMem(b.id, b.n, x); if (used.has(key)) continue; used.add(key);
+        if (b.G.k === 'S') S.items.push({ key, sk: [b.id], m, ru: x.ru, a: x.full });
+        else (Tp[b.id + b.n] = Tp[b.id + b.n] || { h: (title ? title + ': ' : '') + (b.G.nh || x.h), items: [] }).items.push({ key, sk: [b.id], m, q: x.q, ru: '', a: x.a[0], tr: x.ru });
       } }
     if (S.items.length) parts.push(S);
     Object.values(Tp).filter(p => p.items.length).forEach(p => { const same = parts.find(q => q.h === p.h && !q.ear); if (same) same.items.push(...p.items); else parts.push(p); });   // тот же банк, что уже в тетради: дописываем в его часть
-    if (n0() >= K.noteGoal) break;
+    if (n0() >= goal) break;
   }
   return parts;
 };
@@ -114,14 +127,16 @@ const qKey = q => q.t === 'match' ? null : String(q.ru || q.tr || q.q || q.a[0])
 const NAME_RU = /(?<![а-яёА-ЯЁ])(Элиф|Мурат|Али|Айше|Анит|Радж|Рам|Сит|Дав|Пулли|Квинт|Флакк)[а-яё]*/g;
 const NAME_TG = /(?<![\p{L}])(Elif|Murat|Ali|Ayşe|Dāv|Dav|Pulli|Quīnt|Quint|Flacc)\p{Ll}*/gu;
 const qModel = q => q.t === 'match' ? null : String(q.ru || q.tr || q.q || '').replace(NAME_RU, '@').trim().toLowerCase() + ' => ' + String(q.a[0]).replace(NAME_TG, '@').trim().toLowerCase();
+K.model = qModel;
 K.make = (gens, n, o) => { const seen = new Set(), mod = new Set(); return make1(gens, n, o).filter(q => { const k = qKey(q); if (k === null) return true; if (seen.has(k)) return false; const m = qModel(q); if (m !== k + ' => ' && mod.has(m)) return false; seen.add(k); mod.add(m); return true; }); };
 const { nrm, soft } = C;
 K.check = (v, q) => {
   if (!q.bk) return check0(v, q);
   if (C.check) return C.check(v, q, check0);
   const x = nrm(v); if (!x) return { ok: false, sk: [], note: '' };
+  const p0 = C.pre && C.pre(v, q); if (p0) return p0;
   if (q.a.some(a => nrm(a) === x)) return { ok: true };
-  if (q.t === 'pick' || q.t === 'order') return { ok: false, sk: [], note: q.t === 'order' ? 'Слова верные, порядок другой.' : q.hint || '' };
+  if (q.t === 'pick' || q.t === 'order') return { ok: false, sk: [], note: q.t === 'order' ? (q.a.some(a => nrm(a).split(' ').sort().join() === x.split(' ').sort().join()) ? 'Слова верные, порядок другой.' : 'Есть лишнее слово или не хватает нужного.') : q.hint || '' };
   const s = soft(v), near = q.a.find(a => soft(a) === s); if (near) return { ok: true, note: 'Верно. Обратите внимание на написание: ' + near };
   const V = s.split(' '), W = x.split(' '); let best = null;
   for (const a of q.a) { const A = soft(a).split(' '), B = nrm(a).split(' ');
@@ -160,7 +175,10 @@ E.read = (t, src) => {
   return { k: 'rule', t, btn: 'Прочитано, дальше', html, plain: lines(txt).filter(p => !/^\(.*\)$/.test(p)).map(unG) };
 };
 /* вопросы к главе: «вопрос => верный | неверный | …» — выбор; «вопрос => ответ // другой верный» — ответ вписывают */
-E.qs = (t, R, src) => { const T = E.text(t, R.plain.join('\n'), ''); T.qs = lines(src).map(l => { const i = l.indexOf(' => '), q = l.slice(0, i).trim(), r = l.slice(i + 4); return r.includes(' | ') ? [q, [r.split(' | ')[0].trim()], r.split(' | ').map(nfc)] : [q, r.split(' // ').map(nfc)]; }); return T; };
+// «* » перед вопросом: ответить можно и без текста главы, поэтому ошибка возвращается в повторение
+E.qs = (t, R, src) => { const T = E.text(t, R.plain.join('\n'), ''); T.fold = 1; T.qs = lines(src).map(l => { const i = l.indexOf(' => '), own = l.startsWith('* '), q = l.slice(own ? 2 : 0, i).trim(), r = l.slice(i + 4); return r.includes(' | ') ? [q, [r.split(' | ')[0].trim()], r.split(' | ').map(nfc)] : [q, r.split(' // ').map(nfc), ...(own ? [null, 1] : [])]; }); return T; };
+/* «На слух»: реплика :: вопрос => верный | неверный | … Сначала звучит реплика, текст виден после ответа */
+E.ear = (t, src) => ({ k: 'ear', t, items: lines(src).map(l => { const [say, r] = two(l, ' :: '), [q, o] = two(r, ' => '); return [say, q, o.split(' | ').map(nfc)]; }) });
 E.culture = (t, s) => ({ ...E.rule(t, s), btn: 'Дальше' });
 const KIND = { S: null, T: 'T', R: 'R', P: 'P' };
 E.bank = (id, hint, banks) => { const B = BANK[id] = BANK[id] || {}; Object.entries(banks).forEach(([n, b]) => { const k = Object.keys(b).find(x => x !== 'hint' && x !== 'nh'); B[n] = { k, l: parse[k](b[k]), hint: b.hint || hint, nh: b.nh }; }); };
@@ -182,9 +200,39 @@ E.more = (id, l, ...steps) => { const T = K.themes[id]; steps.forEach(s => { con
 if (window.KURSHI) {
 const K = window.KURSHI, nfc = s => s.normalize('NFC').trim();
 /* равнозначные слова: принимаем любое из пары */
-const SYN = Object.entries({ पुस्तक: 'किताब', महिला: 'औरत', मित्र: 'दोस्त', वक़्त: 'समय', प्रतीक्षा: 'इंतज़ार', मुश्किल: 'कठिन', सहायता: 'मदद', कृपया: '', ज़रा: '', मुझको: 'मुझे', तुझको: 'तुझे', हमको: 'हमें', तुमको: 'तुम्हें', इसको: 'इसे', उसको: 'उसे', इनको: 'इन्हें', उनको: 'उन्हें', किसको: 'किसे', हिन्दी: 'हिंदी', गयी: 'गई', गयीं: 'गईं', गये: 'गए', आये: 'आए', आयी: 'आई', आयीं: 'आईं', छः: 'छह', छे: 'छह', रुपए: 'रुपये', चाहिये: 'चाहिए', लिये: 'लिए', कीजिये: 'कीजिए', दीजिये: 'दीजिए', लीजिये: 'लीजिए', सप्ताह: 'हफ़्ता', ट्रेन: 'गाड़ी', रेलगाड़ी: 'गाड़ी' }).map(([a, b]) => [nfc(a), nfc(b)]);
-const SY = new Map(SYN), nrm = s => K.clean(s).split(' ').map(w => SY.has(w) ? SY.get(w) : w).filter(Boolean).join(' ');
+const SYN = Object.entries({ पुस्तक: 'किताब', महिला: 'औरत', मित्र: 'दोस्त', वक़्त: 'समय', प्रतीक्षा: 'इंतज़ार', मुश्किल: 'कठिन', सहायता: 'मदद', कृपया: '', ज़रा: '', मुझको: 'मुझे', तुझको: 'तुझे', हमको: 'हमें', तुमको: 'तुम्हें', इसको: 'इसे', उसको: 'उसे', इनको: 'इन्हें', उनको: 'उन्हें', किसको: 'किसे', हिन्दी: 'हिंदी', गयी: 'गई', गयीं: 'गईं', गये: 'गए', आये: 'आए', आयी: 'आई', आयीं: 'आईं', छः: 'छह', छे: 'छह', रुपए: 'रुपये', चाहिये: 'चाहिए', लिये: 'लिए', कीजिये: 'कीजिए', दीजिये: 'दीजिए', लीजिये: 'लीजिए', सप्ताह: 'हफ़्ता', ट्रेन: 'गाड़ी', रेलगाड़ी: 'गाड़ी',
+  // написания одного слова и полные синонимы (проверка 28.12)
+  पिताजी: 'पिता जी', दादीजी: 'दादी जी', दादाजी: 'दादा जी', नानाजी: 'नाना जी', नानीजी: 'नानी जी', माताजी: 'माता जी', दायीं: 'दाईं', बायीं: 'बाईं', जायेगा: 'जाएगा', जायेगी: 'जाएगी', जायेंगे: 'जाएँगे', आयेगा: 'आएगा', आयेगी: 'आएगी', आयेंगे: 'आएँगे',
+  पियें: 'पिएँ', पियूँ: 'पिऊँ', पियूँगी: 'पिऊँगी', पीऊँगी: 'पिऊँगी', पियेंगे: 'पिएँगे', चाहिएँ: 'चाहिए', अक्टूबर: 'अक्तूबर', सन्: 'सन', मिंस्क: 'मिन्स्क', गरम: 'गर्म', दिवाली: 'दीवाली', अमेरिका: 'अमरीका', ख़ूबसूरत: 'सुंदर',
+  मुझमें: 'मुझ में', तुझमें: 'तुझ में', हममें: 'हम में', तुममें: 'तुम में', आपमें: 'आप में', इसमें: 'इस में', उसमें: 'उस में', इनमें: 'इन में', उनमें: 'उन में', किसमें: 'किस में', केवल: 'सिर्फ़', अधिक: 'ज़्यादा', बिल्कुल: 'बिलकुल', ऑफ़िस: 'दफ़्तर',
+  वाराणसी: 'बनारस', ख़्याल: 'ख़याल', दोबारा: 'दुबारा', अध्यापक: 'शिक्षक', विद्यार्थी: 'छात्र', उपहार: 'तोहफ़ा' }).map(([a, b]) => [nfc(a), nfc(b)]);
+const SY = new Map(SYN), nrm = s => K.clean(s).replace(/-/g, ' ').replace(/ (?=वाल[ाीे](?: |$))/g, '').replace(/(^| )एक सप्ताह(?= बाद| पहले| में| से| तक)/g, '$1एक हफ़्ते').trim().split(/\s+/).map(w => SY.has(w) ? SY.get(w) : w).filter(Boolean).join(' ');
 const soft = s => nrm(s).normalize('NFD').replace(/\u093c/g, '').replace(/\u0901/g, '\u0902').replace(/[नमङञण]\u094d(?=[क-म])/g, '\u0902');
 const lat = /([\u0900-\u097F\u200c\u200d](?:[\u0900-\u097F\u200c\u200d …,-]*[\u0900-\u097F\u200c\u200d])?[।?]?)/g;
-window.KENGINE(K, { nrm, soft, mark: s => s.replace(lat, '<b lang="hi">$1</b>') });
+/* верный перевод другими средствами языка: порядок «मैं कल / कल मैं», место नहीं при सकना, вопрос без क्या, необязательные एक и связка после नहीं.
+   Меняет только сравнение: то, чему учит задание (ही, भी, तो, форма глагола, послелог), остаётся строгим */
+const wset = t => new Set(nrm(t).split(' '));
+const TIME = wset('आज कल परसों अभी अब इस समय रोज़ हर हमेशा अकसर कभी पहले सुबह दोपहर शाम रात को में बचपन गर्मी गर्मियों सर्दी सर्दियों पिछले अगले साल महीने हफ़्ते सोमवार मंगलवार बुधवार गुरुवार शुक्रवार शनिवार रविवार');
+const PRO = wset('मैं हम तुम आप वह वे मैंने हमने तुमने आपने उसने उन्होंने मुझे हमें तुम्हें आपको उसे उन्हें');
+const EK = '(?!साथ|दूसर|किलो|बार|बज|सौ|हज़ार|लाख|करोड़|अरब|दिन|घंट|महीन|साल|हफ़्त|मिनट|और|ही|भी|तरफ़|जैस|तिहाई|चौथाई|अरब)'.normalize('NFC');
+const okOrder = t => {
+  const T = t.replace(/(\S+) नहीं (सक\S*)/g, 'नहीं $1 $2').split(' '); let i = 0;
+  while (i < T.length && (PRO.has(T[i]) || TIME.has(T[i]))) i++;
+  const H = T.slice(0, i), R = T.slice(i).join(' '), p = H.filter(x => PRO.has(x)), at = H.indexOf(p[0]);
+  return p.length === 1 && (at === 0 || at === H.length - 1) && !/^(भी|ही|तक|से)( |$)/.test(R) ? [p[0], H.filter(x => x !== p[0]).join(' '), R].join('|') : T.join(' ');
+};
+const ASK = /(^| )(क्या|कौन\S*|कब|कहाँ|क्यों|कैस[ाेी]|कितन[ाेी]|किस\S*|किन\S*)( |$)/;
+const loose = (v, q) => { let t = nrm(v); const ru = q.ru || '';
+  if (/\?/.test(ru) && /^क्या /.test(t) && t.split(' ').length > 3 && !/^(что|чего|чем|о чём|какой|какая|какое|какие)( |$)/i.test(ru) && !ASK.test(t.slice(4))) t = t.slice(5);
+  if (!/(^|[^а-яё])(один|одн[аоиу]|одного|одной|одному|первый)([^а-яё]|$)/i.test(ru)) t = t.replace(new RegExp('(^| )एक ' + EK, 'g'), '$1');
+  t = t.replace(/(नहीं (?:\S+ )?\S+त)(ा|े|ी) (है|हैं|हूँ|हो)$/, (_, a, e, c) => a + (e === 'ी' && c === 'हैं' ? 'ीं' : e));
+  return okOrder(t); };
+// переписать условие вместо ответа нельзя, даже если слова считаются равными
+const raw = z => String(z).normalize('NFC').replace(/[।?!.,]/g, '').replace(/\s+/g, ' ').trim();
+const pre = (v, q) => {
+  if (q.t === 'type' && q.q && raw(v) === raw(q.q) && !q.a.some(a => raw(a) === raw(v))) return { ok: false, sk: [], note: 'Это та же фраза, что в задании.' };
+  if ((q.t === 'type' || q.t === 'order') && q.ru && !/…/.test(q.q || '') && nrm(v) && !q.a.some(a => nrm(a) === nrm(v))) { const x = loose(v, q); if (q.a.some(a => loose(a, q) === x)) return { ok: true, note: 'Верно. В курсе эта фраза стоит так: ' + q.a[0] }; }
+  return null;
+};
+window.KENGINE(K, { nrm, soft, pre, mark: s => s.replace(lat, '<b lang="hi">$1</b>') });
 }
